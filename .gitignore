@@ -1,0 +1,9 @@
+backend/.env
+backend/schwab_tokens.json
+*.db
+*.sqlite*
+__pycache__/
+*.pyc
+node_modules/
+.venv/
+backend/venv/
