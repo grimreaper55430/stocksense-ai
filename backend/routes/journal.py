@@ -1,5 +1,3 @@
-import os
-import json
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from pydantic import BaseModel
@@ -10,6 +8,7 @@ from database import get_db
 from models import Trade
 from mock_data import get_technicals, _get_stock_info
 from prompts import TRADE_FEEDBACK_PROMPT
+from ai_client import ai_enabled, call_claude_json
 
 router = APIRouter()
 
@@ -30,40 +29,26 @@ class CloseTradeRequest(BaseModel):
 
 
 def _get_ai_feedback(trade: Trade) -> str | None:
-    api_key = os.getenv("ANTHROPIC_API_KEY", "")
-    if not api_key or api_key == "placeholder":
+    if not ai_enabled():
         return None
-    try:
-        import anthropic
-        client = anthropic.Anthropic(api_key=api_key)
-        rr = round((trade.target - trade.entry_price) / max(trade.entry_price - trade.stop_loss, 0.01), 2)
-        prompt = TRADE_FEEDBACK_PROMPT.format(
-            ticker=trade.ticker,
-            company=trade.company,
-            entry_price=trade.entry_price,
-            stop_loss=trade.stop_loss,
-            target=trade.target,
-            shares=trade.shares,
-            status=trade.status,
-            pnl=round(trade.pnl, 2),
-            risk_reward=rr,
-            date_opened=trade.date_opened.strftime("%Y-%m-%d") if trade.date_opened else "N/A",
-            date_closed=trade.date_closed.strftime("%Y-%m-%d") if trade.date_closed else "Still open",
-        )
-        message = client.messages.create(
-            model="claude-haiku-4-5-20251001",
-            max_tokens=1024,
-            messages=[{"role": "user", "content": prompt}],
-        )
-        text = message.content[0].text.strip()
-        if text.startswith("```"):
-            text = text.split("```")[1]
-            if text.startswith("json"):
-                text = text[4:]
-        result = json.loads(text)
-        return result.get("feedback", "") + f"\n\nGrade: {result.get('grade', 'N/A')} | Key Lesson: {result.get('key_lesson', '')}"
-    except Exception:
+    rr = round((trade.target - trade.entry_price) / max(trade.entry_price - trade.stop_loss, 0.01), 2)
+    prompt = TRADE_FEEDBACK_PROMPT.format(
+        ticker=trade.ticker,
+        company=trade.company,
+        entry_price=trade.entry_price,
+        stop_loss=trade.stop_loss,
+        target=trade.target,
+        shares=trade.shares,
+        status=trade.status,
+        pnl=round(trade.pnl, 2),
+        risk_reward=rr,
+        date_opened=trade.date_opened.strftime("%Y-%m-%d") if trade.date_opened else "N/A",
+        date_closed=trade.date_closed.strftime("%Y-%m-%d") if trade.date_closed else "Still open",
+    )
+    result = call_claude_json(prompt, max_tokens=1024)
+    if not result:
         return None
+    return result.get("feedback", "") + f"\n\nGrade: {result.get('grade', 'N/A')} | Key Lesson: {result.get('key_lesson', '')}"
 
 
 def _mock_feedback(trade: Trade) -> str:
@@ -201,7 +186,7 @@ def get_trade_feedback(trade_id: int, db: Session = Depends(get_db)):
     feedback = _get_ai_feedback(trade) or _mock_feedback(trade)
     trade.ai_feedback = feedback
     db.commit()
-    return {"feedback": feedback, "demo_mode": not bool(os.getenv("ANTHROPIC_API_KEY", ""))}
+    return {"feedback": feedback, "demo_mode": not ai_enabled()}
 
 
 @router.get("/stats")

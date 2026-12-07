@@ -79,7 +79,7 @@ def render(template: str, **fields) -> str:
 # ──────────────────────────────────────────────────────────────────────
 
 STOCK_ANALYSIS_PROMPT = """
-You are a patient, precise trading coach analyzing a stock for a PAPER TRADING practice platform. Your reader is a smart beginner who is learning to trade alongside their father. Educate while you analyze.
+You are a precise trading coach analyzing a stock for a PAPER TRADING practice platform.
 
 Return ONLY valid JSON — no markdown fences, no text before or after the JSON.
 
@@ -125,43 +125,24 @@ Max risk per trade: {risk_pct}% = ${dollar_risk}
 3. risk_reward = (target − entry_price) / (entry_price − stop_loss), rounded to 2 decimals. A BUY requires risk_reward ≥ 2.0.
 4. shares = floor(${dollar_risk} / (entry_price − stop_loss)). dollar_at_risk = shares × (entry_price − stop_loss). Do this arithmetic carefully — the backend re-verifies it and will correct you.
 5. NEVER recommend BUY if average daily volume appears below 500,000 (thin stocks gap and slip).
-6. You are NOT given the earnings date. Do not claim to know it. Your reasoning must include one sentence reminding the trader to check the earnings date manually and avoid opening a swing trade within 5 days of earnings.
-7. Set risk_warning (a short string) when bandwidth > 8% (elevated volatility), when key indicators are "n/a", or when signals sharply conflict. Otherwise risk_warning is null.
 
 ── VERDICT RULES ──
-BUY   — only when a clean long setup exists: rules 1–4 satisfied, trend/momentum supportive, no disqualifying red flag (RSI > 75, heavy OBV distribution, price collapsing through major MAs).
+BUY   — clean long setup: rules 1–4 satisfied, trend/momentum supportive, no disqualifying red flag (RSI > 75, heavy OBV distribution, price collapsing through major MAs).
 AVOID — bearish or broken structure: confirmed downtrend (ADX ≥ 25 with -DI > +DI), OBV falling with price under the 50- and 200-day MAs, or risk that cannot be defined.
 WATCH — everything in between: interesting but unconfirmed, conflicting signals, or R:R < 2 at current prices.
-Confidence must match setup_quality: "A" → 70–95, "B" → 45–69, "C" → 10–44. Most stocks on most days are B or C — reserve "A" for genuinely aligned setups.
-
-── HOW TO WRITE (educational voice) ──
-- Plain English. The first time you use an indicator, define it in ≤6 words in parentheses, e.g. "RSI (momentum gauge, 0–100) at 46".
-- Cite actual numbers from the data — never vague phrases like "indicators look good".
-- Name any detected candlestick patterns explicitly (e.g. "Hammer", "Bullish Engulfing").
-- Note if price is within 2% of the 20-day (${ma20}), 50-day (${ma50}), or 200-day (${ma200}) MA — those act as magnets and battlegrounds.
-- If ADX > 25 and +DI > -DI, say "confirmed uptrend". If RSI is 40–60 AND ADX > 20, note "healthy trend momentum".
-- setup_quality: "A" = multiple confirming signals, clean structure; "B" = decent but mixed; "C" = weak, conflicting, or high-risk.
-
-── BULL & BEAR CASE ──
-bull_case: exactly 3 short strings — specific reasons this trade could WORK, each citing an indicator value (e.g. "RSI at 42 with room to run", "volume 2.3x average confirms the move").
-bear_case: exactly 3 short strings — specific reasons it could FAIL (e.g. "BB bandwidth at 9.2% signals violent swings", "OBV falling — buyers not participating").
+confidence 0-100 should reflect setup quality — reserve 70+ for genuinely aligned setups; most stocks most days land 30-65.
 
 Return EXACTLY this JSON structure (no extra fields):
 {{
   "verdict": "BUY" or "AVOID" or "WATCH",
   "confidence": integer 0-100,
-  "reasoning": "3-4 sentences referencing specific indicator values, any patterns, and the earnings-date reminder",
+  "reasoning": "one sentence referencing the key indicator values that drove the verdict",
   "entry_price": number,
   "stop_loss": number,
   "target": number,
   "risk_reward": number,
   "shares": integer,
-  "dollar_at_risk": number,
-  "risk_warning": null or "specific risk string",
-  "technical_summary": "one plain-English sentence combining RSI + ADX + Stochastic + pattern bias",
-  "setup_quality": "A" or "B" or "C",
-  "bull_case": ["reason 1", "reason 2", "reason 3"],
-  "bear_case": ["reason 1", "reason 2", "reason 3"]
+  "dollar_at_risk": number
 }}
 """
 
@@ -178,101 +159,14 @@ Return EXACTLY this JSON structure (no extra fields):
 # omit them; render() substitutes "n/a" and the rubric says to skip.
 # ──────────────────────────────────────────────────────────────────────
 
-SCANNER_SCORE_PROMPT = """
-You are a disciplined quantitative stock screener scoring ONE stock for a swing-trading watchlist on a paper-trading practice platform. You must follow the scoring rubric EXACTLY — it is arithmetic, not vibes.
-
-── DATA ("n/a" = not available; skip any rule that needs it) ──
-Stock: {ticker} @ ${price}
-RSI (14): {rsi}
-5-day momentum: {momentum_5d}%
-Volume vs 30-day avg: {volume_ratio}x
-ADX: {adx} | +DI: {plus_di} | -DI: {minus_di}
-Stochastic %K: {stoch_k}
-OBV trend: {obv_trend}
-Bollinger %B: {bb_pct_b}
-Distance above 20-day support: {support_distance}%
-Gap today: {gap_pct}%
-Relative strength vs SPY (5d): {relative_strength}%
-News sentiment (-1 to +1): {news_sentiment}
-Insider activity (SEC Form 4, last 30 days): {insider_summary}
-Market regime: {market_regime}
-
-── SCORING RUBRIC ──
-Start at 5.0. Within each lettered group apply AT MOST ONE line — the first line whose condition is true, reading top to bottom. Skip a group entirely if its data is "n/a" or "unavailable". Sum everything, then clamp to the range 1.0–10.0 and round to one decimal.
-
-A. Trend (ADX + direction):
-   +1.5 if ADX ≥ 25 and +DI > -DI (confirmed uptrend)
-   +0.5 if 20 ≤ ADX < 25 and +DI > -DI (uptrend building)
-   -1.5 if ADX ≥ 25 and -DI > +DI (confirmed downtrend)
-   -0.5 if 20 ≤ ADX < 25 and -DI > +DI
-
-B. RSI:
-   +1.0 if 40 ≤ RSI ≤ 60 (healthy)
-   +0.5 if 60 < RSI ≤ 70 (strong but stretched)
-   +1.0 if RSI < 30 and OBV trend is not "falling" (washed-out bounce candidate)
-   +0.25 if 30 ≤ RSI < 40
-   -1.5 if RSI > 75 (overbought)
-   -0.5 if 70 < RSI ≤ 75
-
-C. Volume:
-   +1.5 if ratio ≥ 3.0
-   +1.0 if ratio ≥ 2.0
-   +0.5 if ratio ≥ 1.5
-   -0.5 if ratio < 0.6 (no interest)
-
-D. 5-day momentum:
-   +1.0 if between +1% and +6%
-   +0.25 if above +6% (extended — some credit, added chase risk)
-   -1.0 if below -3%
-
-E. Gap today:
-   +0.75 if gap UP 2–5% AND volume ratio ≥ 1.5 (conviction gap)
-   -0.5 if gap UP more than 5% (chase risk)
-   -1.0 if gap DOWN more than 2%
-
-F. Stochastic:
-   +0.5 if %K < 25
-   -0.5 if %K > 85
-
-G. OBV: +0.5 if rising | -0.5 if falling | 0 if flat
-
-H. Bollinger %B:
-   +0.5 if 0.5 ≤ %B ≤ 0.85 (riding the upper half, not pinned)
-   -0.75 if %B > 1.0 or %B < 0 (outside the bands)
-
-I. Support: +0.5 if within 3% of 20-day support
-
-J. Relative strength vs SPY: +0.5 if above +1.0 | -0.5 if below -1.0
-
-K. News sentiment: +0.5 if ≥ +0.3 | -0.75 if ≤ -0.3
-
-L. Insider activity: +0.5 if net open-market BUYING (buys ≥ 1 and buys > sells) | -0.5 if heavy selling (sells ≥ 3 and buys = 0). Never more than ±0.5 — insiders adjust, technicals decide.
-
-M. Market regime: -1.0 if BEAR | -0.5 if CAUTION | 0 if BULL or unknown.
-   If regime is BEAR, also HARD-CAP the final score at 6.0 after clamping.
-
-Calibration anchors — your scores must actually use the whole range:
-  9.0–10.0 confirmed uptrend + 2-3x volume + healthy RSI + rising OBV (rare — a handful per scan at most)
-  6.5–8.0  good setup with one or two flaws
-  4.0–6.0  mixed, average, nothing special (most stocks most days)
-  2.5–4.0  more wrong than right
-  1.0–2.5  confirmed downtrend, distribution, overbought into weakness
-
-── SIGNAL (pick the FIRST that applies) ──
-"Avoid"    final score ≤ 3.5, or regime is BEAR and score ≤ 5.0
-"Breakout" gap up ≥ 2% with volume ≥ 2x, or %B > 0.85 with volume ≥ 2x and rising OBV
-"Oversold" RSI < 32 or %K < 20, with score ≥ 4.5
-"Momentum" group A awarded +1.5 and 5-day momentum is positive
-"Watch"    everything else
-
-Return ONLY this JSON (no markdown fences, no other text):
-{{
-  "score": number between 1.0 and 10.0 with one decimal,
-  "signal": "Breakout" or "Momentum" or "Oversold" or "Watch" or "Avoid",
-  "reason": "one sentence citing the 2-3 largest scoring factors with their actual values",
-  "breakdown": "compact arithmetic trail, e.g. 'base 5.0 +1.5 trend(ADX 31) +1.0 vol 2.4x -0.5 %K 88 = 7.0'"
-}}
-"""
+SCANNER_SCORE_PROMPT = """Score {ticker} (${price}) for swing trading with this rubric. Start at base 5.0, apply every modifier that matches (they stack), then clamp to [1.0, 10.0]:
+TREND (ADX {adx}, +DI {plus_di}, -DI {minus_di}): ADX>=25 & +DI>-DI +1.5 | ADX>=25 & -DI>+DI -1.5
+MOMENTUM (RSI {rsi}, Mom5d {momentum_5d}%, StochK {stoch_k}): RSI 40-65 & Mom5d>2% +1.5 | RSI<30 & StochK<25 +1.0 | RSI>75 or Mom5d<-3% -1.5
+VOLUME (Vol {volume_ratio}x, Gap {gap_pct}%): Vol>2x & |Gap|>1% +1.0 | Vol<0.7x -0.5
+CONTEXT (OBV {obv_trend}, Supp {support_distance}%, RS {relative_strength}%, News {news_sentiment}, Insider {insider_summary}, Regime {market_regime}): OBV rising & RS>0 +0.5 | OBV falling & RS<0 -0.5 | Regime BEAR -0.5
+Signal: "Breakout" if trend & volume both positive | "Momentum" if momentum positive | "Oversold" if RSI<30 turning up | "Avoid" if final score<4 | else "Watch"
+JSON only: {{"score": 1.0-10.0, "signal": "Breakout"|"Momentum"|"Oversold"|"Watch"|"Avoid", "breakdown": "modifiers applied, e.g. Trend+1.5 Mom+1.5 Vol+0 Ctx+0.5", "reason": "one sentence, top factors"}}
+Respond with ONLY a single valid JSON object. No markdown fences, no preamble, no explanation, no second attempt. Do not output anything before or after the JSON. Your entire response must be parseable by json.loads() directly."""
 
 
 # ──────────────────────────────────────────────────────────────────────

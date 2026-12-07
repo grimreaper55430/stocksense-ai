@@ -1,37 +1,17 @@
-import os
-import json
 from fastapi import APIRouter, HTTPException
 from mock_data import (
     get_ohlcv_data, get_overview_data, get_technicals, get_stock_score,
     get_news, _get_stock_info, get_mock_ai_analysis, get_mock_news_insights,
-    DEFAULT_AGGREGATION,
+    DEFAULT_AGGREGATION, _calc_sma,
 )
-from prompts import STOCK_ANALYSIS_PROMPT, NEWS_SENTIMENT_PROMPT
+from prompts import STOCK_ANALYSIS_PROMPT, NEWS_SENTIMENT_PROMPT, render
+from ai_client import call_claude_json
+from schwab_client import get_quote
+from candles import get_candles
+
+REQUIRED_AI_FIELDS = ("entry_price", "stop_loss", "target")
 
 router = APIRouter()
-
-
-def _call_claude(prompt: str) -> str | None:
-    api_key = os.getenv("ANTHROPIC_API_KEY", "")
-    if not api_key or api_key == "placeholder":
-        return None
-    try:
-        import anthropic
-        client = anthropic.Anthropic(api_key=api_key)
-        message = client.messages.create(
-            model="claude-haiku-4-5-20251001",
-            max_tokens=1024,
-            messages=[{"role": "user", "content": prompt}],
-        )
-        text = message.content[0].text.strip()
-        if text.startswith("```"):
-            text = text.split("```")[1]
-            if text.startswith("json"):
-                text = text[4:]
-        return text
-    except Exception as e:
-        print(f"Claude API error: {e}")
-        return None
 
 
 @router.get("/{ticker}")
@@ -48,6 +28,22 @@ def get_analysis(
     score = score_data["score"]
     signal = score_data["signal"]
 
+    quote = get_quote(ticker)
+    if quote and quote.get("price"):
+        t["current_price"] = quote["price"]
+        t["change_pct"] = quote["change_pct"]
+        t["volume"] = quote["volume"]
+
+    candles, candle_source = get_candles(ticker)
+    if candle_source != "mock" and candles:
+        closes = [c["close"] for c in candles]
+        if len(closes) >= 20:
+            t["ma20"] = _calc_sma(closes, 20)
+        if len(closes) >= 50:
+            t["ma50"] = _calc_sma(closes, 50)
+        if len(closes) >= 200:
+            t["ma200"] = _calc_sma(closes, 200)
+
     news_items = get_news(ticker)
     avg_news = sum(n["sentiment_score"] for n in news_items) / max(len(news_items), 1)
 
@@ -59,7 +55,8 @@ def get_analysis(
 
     dollar_risk = account_size * risk_pct / 100
 
-    ai_prompt = STOCK_ANALYSIS_PROMPT.format(
+    ai_prompt = render(
+        STOCK_ANALYSIS_PROMPT,
         ticker=ticker,
         company=info["company"],
         sector=info["sector"],
@@ -96,14 +93,13 @@ def get_analysis(
         dollar_risk=round(dollar_risk, 2),
     )
 
-    ai_result = None
-    raw = _call_claude(ai_prompt)
-    if raw:
-        try:
-            ai_result = json.loads(raw)
-            ai_result["demo_mode"] = False
-        except Exception:
-            ai_result = None
+    ai_result = call_claude_json(ai_prompt, max_tokens=1024)
+    if ai_result is not None and any(ai_result.get(f) is None for f in REQUIRED_AI_FIELDS):
+        print(f"Claude response for {ticker} missing required fields: {ai_result}")
+        ai_result = None
+
+    if ai_result is not None:
+        ai_result["demo_mode"] = False
 
     if ai_result is None:
         ai_result = get_mock_ai_analysis(ticker, t, score, account_size, risk_pct)
@@ -159,21 +155,13 @@ def get_stock_news(ticker: str):
     info = _get_stock_info(ticker)
     news_items = get_news(ticker)
 
-    api_key = os.getenv("ANTHROPIC_API_KEY", "")
-    if api_key and api_key != "placeholder":
-        headlines_text = "\n".join(f"- {n['headline']}" for n in news_items)
-        prompt = NEWS_SENTIMENT_PROMPT.format(ticker=ticker, headlines=headlines_text)
-        raw = _call_claude(prompt)
-        if raw:
-            try:
-                ai_news = json.loads(raw)
-                for i, item in enumerate(ai_news[:len(news_items)]):
-                    news_items[i]["sentiment"] = item.get("sentiment", news_items[i]["sentiment"])
-                    news_items[i]["insight"] = item.get("insight", "")
-            except Exception:
-                news_items = get_mock_news_insights(news_items)
-        else:
-            news_items = get_mock_news_insights(news_items)
+    headlines_text = "\n".join(f"- {n['headline']}" for n in news_items)
+    prompt = NEWS_SENTIMENT_PROMPT.format(ticker=ticker, headlines=headlines_text)
+    ai_news = call_claude_json(prompt, max_tokens=1024)
+    if ai_news:
+        for i, item in enumerate(ai_news[:len(news_items)]):
+            news_items[i]["sentiment"] = item.get("sentiment", news_items[i]["sentiment"])
+            news_items[i]["insight"] = item.get("insight", "")
     else:
         news_items = get_mock_news_insights(news_items)
 

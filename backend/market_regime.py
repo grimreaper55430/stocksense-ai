@@ -31,6 +31,7 @@ from models import MarketRegimeCache
 CENTRAL_TZ = ZoneInfo("America/Chicago")
 CAUTION_BAND_PCT = 2.0   # within ±2% of the 200-day SMA = danger zone
 BEAR_SCORE_CAP = 6.0     # max scanner score allowed while regime is BEAR
+CAUTION_SCORE_CAP = 8.0  # max scanner score allowed while regime is CAUTION
 
 _stale_warned_on: str | None = None  # log the stale warning once per day
 
@@ -197,8 +198,9 @@ def get_market_regime(db: Session, force: bool = False) -> dict:
 
 def apply_regime_to_score(score: float, regime: str) -> tuple[float, str | None]:
     """
-    Scanner hook. In a BEAR regime, cap every AI score at BEAR_SCORE_CAP and
-    return a warning note to append to the stock's reason/analysis.
+    Scanner hook. In a BEAR regime, cap every AI score at BEAR_SCORE_CAP; in a
+    CAUTION regime, cap at CAUTION_SCORE_CAP. Returns (capped_score, note),
+    note is a warning to append to the stock's reason/analysis, or None.
     Usage in the scan loop:
         score, regime_note = apply_regime_to_score(score, regime_payload["regime"])
     """
@@ -207,6 +209,7 @@ def apply_regime_to_score(score: float, regime: str) -> tuple[float, str | None]
         return capped, ("Market regime is BEAR (SPY below its 200-day average) — "
                         "score capped at 6/10; the environment is risky for new longs.")
     if regime == "CAUTION":
-        return float(score), ("Market regime is CAUTION (SPY near its 200-day "
-                              "average) — trade smaller and be selective.")
+        capped = min(float(score), CAUTION_SCORE_CAP)
+        return capped, ("Market regime is CAUTION (SPY near its 200-day "
+                        "average) — trade smaller and be selective.")
     return float(score), None

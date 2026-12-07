@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { BookOpen, Trophy, TrendingDown, X, Bot, AlertTriangle, Trash2 } from 'lucide-react'
 import api from '../utils/api'
+import NewsPanel from '../components/NewsPanel'
 
 function StatBadge({ label, value, color = 'text-gray-900' }) {
   return (
@@ -210,6 +211,8 @@ export default function Journal() {
           </div>
         </div>
       )}
+
+      <NewsPanel />
 
       {/* Stats */}
       {stats && (

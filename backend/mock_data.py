@@ -830,22 +830,27 @@ def get_all_stocks_summary() -> list[dict]:
         score_data = get_stock_score(ticker)
         t = score_data["technicals"]
         rng_inst = _rng(ticker + "gap")
-        gap_pct = round(t["change_pct"] * 0.4 + rng_inst.uniform(-0.3, 0.3), 2)
+        fallback_gap_pct = round(t["change_pct"] * 0.4 + rng_inst.uniform(-0.3, 0.3), 2)
         relative_strength_5d = round(t["momentum_5d"] - t["momentum_5d"] * 0.6, 2)
 
         if schwab_quotes and ticker in schwab_quotes:
             sq = schwab_quotes[ticker]
-            price = sq["price"] or t["current_price"]
+            price = round(sq["price"] or t["current_price"], 2)
             change_pct = sq["change_pct"]
             volume = sq["volume"] or t["volume"]
             avg_volume = t["avg_volume"]
             volume_ratio = round(volume / avg_volume, 2) if avg_volume > 0 else t["volume_ratio"]
+            if sq.get("open") and sq.get("prev_close"):
+                gap_pct = round((sq["open"] - sq["prev_close"]) / sq["prev_close"] * 100, 2)
+            else:
+                gap_pct = fallback_gap_pct
         else:
             price = t["current_price"]
             change_pct = t["change_pct"]
             volume = t["volume"]
             avg_volume = t["avg_volume"]
             volume_ratio = t["volume_ratio"]
+            gap_pct = fallback_gap_pct
 
         results.append({
             "ticker": ticker, "company": info["company"], "sector": info["sector"],

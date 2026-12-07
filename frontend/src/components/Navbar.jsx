@@ -1,11 +1,13 @@
 import { NavLink } from 'react-router-dom'
-import { BarChart2, Search, Star, BookOpen, LayoutDashboard } from 'lucide-react'
+import { BarChart2, Search, Star, BookOpen, LayoutDashboard, FileSearch, Target } from 'lucide-react'
 
 const links = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard },
   { to: '/scanner', label: 'Scanner', icon: Search },
+  { to: '/stock', label: 'Search', icon: FileSearch },
   { to: '/watchlist', label: 'Watchlist', icon: Star },
   { to: '/journal', label: 'Journal', icon: BookOpen },
+  { to: '/accuracy', label: 'Accuracy', icon: Target },
 ]
 
 export default function Navbar() {

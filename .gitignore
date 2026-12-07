@@ -7,3 +7,16 @@ __pycache__/
 node_modules/
 .venv/
 backend/venv/
+
+# extra safety
+.env
+*.env
+!.env.example
+!backend/.env.example
+**/schwab_tokens*.json
+*token*.json
+*.pem
+*.key
+*.log
+.thinkorswim/
+.schwabdev/

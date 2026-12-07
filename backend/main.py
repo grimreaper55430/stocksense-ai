@@ -1,4 +1,6 @@
 import os
+import threading
+from pathlib import Path
 from fastapi import FastAPI, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from dotenv import load_dotenv
@@ -6,12 +8,16 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from datetime import datetime
 
-load_dotenv()
+load_dotenv(dotenv_path=Path(__file__).parent / '.env')
 
 from database import create_tables, get_db
 from models import UserSettings
 from mock_data import get_market_overview, get_all_stocks_summary
-from routes import scanner, analysis, watchlist, journal
+from routes import scanner, analysis, watchlist, journal, stock, scores, market
+from candles import start_warm_thread, warm_status
+from universe import load_universe
+from news import get_news_for_open_trades
+from score_tracker import fill_missing_returns
 
 
 class SettingsUpdate(BaseModel):
@@ -32,6 +38,11 @@ app.include_router(scanner.router, prefix="/api/scanner", tags=["Scanner"])
 app.include_router(analysis.router, prefix="/api/analysis", tags=["Analysis"])
 app.include_router(watchlist.router, prefix="/api/watchlist", tags=["Watchlist"])
 app.include_router(journal.router, prefix="/api/journal", tags=["Journal"])
+app.include_router(stock.router, prefix="/api/stock", tags=["Stock"])
+app.include_router(scores.router, prefix="/api/scores", tags=["Scores"])
+app.include_router(market.router, prefix="/api/market", tags=["Market"])
+
+_score_fill_started = False
 
 
 @app.on_event("startup")
@@ -44,6 +55,21 @@ def on_startup():
         print("Anthropic API key detected — AI features enabled.")
     else:
         print("No ANTHROPIC_API_KEY found — running in demo mode with mock AI responses.")
+
+    start_warm_thread(load_universe())
+
+    # R3 — fill 5-day-forward returns once per process start (A11: guard
+    # against uvicorn --reload double-firing startup work).
+    global _score_fill_started
+    if not _score_fill_started:
+        _score_fill_started = True
+        threading.Thread(target=fill_missing_returns, daemon=True).start()
+
+
+@app.get("/api/candles/status")
+def candles_status():
+    """Progress of the background candle-cache warm-up thread."""
+    return warm_status
 
 
 @app.get("/api/health")
@@ -91,6 +117,12 @@ def update_settings(body: SettingsUpdate, db: Session = Depends(get_db)):
     settings.updated_at = datetime.utcnow()
     db.commit()
     return {"message": "Settings saved.", "account_size": settings.account_size, "risk_pct": settings.risk_pct}
+
+
+@app.get("/api/news/open-trades")
+def news_open_trades():
+    """News alerts (Polygon.io) for tickers with an open paper trade."""
+    return get_news_for_open_trades()
 
 
 @app.get("/api/dashboard/picks")

@@ -1,7 +1,8 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Search, RefreshCw, Filter, ChevronUp, ChevronDown } from 'lucide-react'
 import api from '../utils/api'
+import SmartMoneyBadge from '../components/SmartMoneyBadge'
 
 const SECTORS = ['All', 'Technology', 'Healthcare', 'Financials', 'Consumer Discretionary', 'Consumer Staples', 'Energy', 'Industrials']
 const SIGNALS = ['All', 'Breakout', 'Momentum', 'Oversold', 'Watch', 'Avoid']
@@ -9,14 +10,15 @@ const GAP_OPTIONS = ['All Gaps', 'Gap Up >1%', 'Gap Up >2%', 'Gap Down >1%', 'Ga
 const RS_OPTIONS = ['Any RS', 'Outperforming Sector', 'Underperforming Sector']
 
 function ScoreBar({ score }) {
-  const pct = (score / 10) * 100
-  const color = score >= 7.5 ? 'bg-emerald-500' : score >= 5.5 ? 'bg-amber-500' : 'bg-red-400'
+  const safeScore = typeof score === 'number' && !Number.isNaN(score) ? score : 0
+  const pct = (safeScore / 10) * 100
+  const color = safeScore >= 7.5 ? 'bg-emerald-500' : safeScore >= 5.5 ? 'bg-amber-500' : 'bg-red-400'
   return (
     <div className="flex items-center gap-2">
       <div className="flex-1 bg-gray-100 rounded-full h-1.5 w-16">
         <div className={`h-1.5 rounded-full ${color}`} style={{ width: `${pct}%` }} />
       </div>
-      <span className="text-xs font-bold text-gray-700 w-6">{score}</span>
+      <span className="text-xs font-bold text-gray-700 w-6">{safeScore || '—'}</span>
     </div>
   )
 }
@@ -45,6 +47,7 @@ export default function Scanner() {
   const [manualResult, setManualResult] = useState(null)
   const [manualError, setManualError] = useState('')
   const [scannedAt, setScannedAt] = useState(null)
+  const [hasScanned, setHasScanned] = useState(false)
   const [banner, setBanner] = useState(null)
   const [sortKey, setSortKey] = useState('score')
   const [sortDir, setSortDir] = useState('desc')
@@ -56,18 +59,17 @@ export default function Scanner() {
   const runScan = async () => {
     setLoading(true)
     try {
-      const res = await api.get('/scanner/run')
-      setStocks(res.data.stocks)
+      const res = await api.get('/scanner/run', { timeout: 120000 })
+      setStocks(res.data.stocks || [])
       setScannedAt(res.data.scanned_at)
       setBanner(res.data.banner || null)
+      setHasScanned(true)
     } catch (e) {
       console.error(e)
     } finally {
       setLoading(false)
     }
   }
-
-  useEffect(() => { runScan() }, [])
 
   const handleManual = async (e) => {
     e.preventDefault()
@@ -265,7 +267,14 @@ export default function Scanner() {
       <div className="card overflow-hidden">
         {loading ? (
           <div className="p-6 space-y-2">
+            <div className="text-center text-sm text-gray-500 pb-2">
+              Scanning 460 stocks... please wait ~30 seconds
+            </div>
             {[...Array(8)].map((_, i) => <div key={i} className="skeleton h-10 rounded-lg" />)}
+          </div>
+        ) : stocks.length === 0 && !hasScanned ? (
+          <div className="text-center py-16 text-gray-400 text-sm">
+            Click Re-scan to scan 460 stocks
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -283,14 +292,15 @@ export default function Scanner() {
                     { key: 'gap_pct', label: 'Gap %' },
                     { key: 'relative_strength_5d', label: 'Rel. Strength' },
                     { key: null, label: 'Vol Spike' },
+                    { key: null, label: 'Smart Money' },
                     { key: null, label: '' },
                   ].map(({ key, label }) => (
                     <th
                       key={label}
                       onClick={() => key && handleSort(key)}
-                      className={`text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide ${key ? 'cursor-pointer hover:text-gray-900' : ''}`}
+                      className={`${key === 'price' ? 'text-right' : 'text-left'} px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide ${key ? 'cursor-pointer hover:text-gray-900' : ''}`}
                     >
-                      <span className="flex items-center gap-1">
+                      <span className={`flex items-center gap-1 ${key === 'price' ? 'justify-end' : ''}`}>
                         {label}
                         {key && <SortIcon col={key} />}
                       </span>
@@ -312,7 +322,9 @@ export default function Scanner() {
                       <div className="font-bold text-gray-900">{stock.ticker}</div>
                       <div className="text-xs text-gray-400 truncate max-w-[140px]">{stock.company}</div>
                     </td>
-                    <td className="px-4 py-3 font-medium text-gray-800">${stock.price?.toFixed(2)}</td>
+                    <td className="px-4 py-3 font-medium text-gray-800 text-right tabular-nums">
+                      {stock.price == null ? '—' : `$${Number(stock.price).toFixed(2)}`}
+                    </td>
                     <td className={`px-4 py-3 font-semibold ${stock.change_pct >= 0 ? 'text-up' : 'text-down'}`}>
                       {stock.change_pct >= 0 ? '+' : ''}{stock.change_pct?.toFixed(2)}%
                     </td>
@@ -339,6 +351,9 @@ export default function Scanner() {
                           VOL SPIKE
                         </span>
                       )}
+                    </td>
+                    <td className="px-4 py-3">
+                      <SmartMoneyBadge smartMoney={stock.smart_money} />
                     </td>
                     <td className="px-4 py-3">
                       <button

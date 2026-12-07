@@ -1,6 +1,7 @@
 from sqlalchemy import Column, Integer, String, Float, DateTime, Text, Index, Boolean, UniqueConstraint
 from sqlalchemy.orm import declarative_base
 from datetime import datetime
+import json
 
 Base = declarative_base()
 

@@ -1,7 +1,46 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { TrendingUp, TrendingDown, Activity, DollarSign, Percent, Trophy } from 'lucide-react'
+import { TrendingUp, TrendingDown, Activity, DollarSign, Percent, Trophy, AlertTriangle, ShieldAlert, ShieldCheck } from 'lucide-react'
 import api from '../utils/api'
+
+const REGIME_STYLES = {
+  BULL: {
+    wrap: 'bg-emerald-50 border-emerald-200 text-emerald-800',
+    icon: ShieldCheck,
+    headline: (r) => `Bull Market — SPY is ${Math.abs(r.distance_pct).toFixed(1)}% above its 200-day average. Conditions favor buying.`,
+  },
+  BEAR: {
+    wrap: 'bg-red-50 border-red-200 text-red-800',
+    icon: ShieldAlert,
+    headline: (r) => `Bear Market — SPY is ${Math.abs(r.distance_pct).toFixed(1)}% below its 200-day average. Avoid new long positions.`,
+  },
+  CAUTION: {
+    wrap: 'bg-amber-50 border-amber-200 text-amber-800',
+    icon: AlertTriangle,
+    headline: (r) => `Caution — SPY is near its 200-day average (${r.distance_pct >= 0 ? '+' : ''}${r.distance_pct.toFixed(1)}%). Trade smaller and be selective.`,
+  },
+}
+
+function RegimeBanner({ regime, loading, error }) {
+  if (loading) return <div className="skeleton h-16 rounded-xl" />
+  if (error || !regime) return null
+
+  const style = REGIME_STYLES[regime.regime]
+  if (!style) return null
+  const Icon = style.icon
+
+  return (
+    <div className={`card border px-4 py-3 flex items-start gap-3 ${style.wrap}`}>
+      <Icon size={20} className="shrink-0 mt-0.5" />
+      <div className="min-w-0">
+        <div className="font-semibold text-sm">{style.headline(regime)}</div>
+        <div className="text-xs opacity-75 mt-0.5">
+          SPY ${regime.spy_price?.toFixed(2)} · 200-day SMA ${regime.sma_200?.toFixed(2)}
+        </div>
+      </div>
+    </div>
+  )
+}
 
 function IndexCard({ name, price, change_pct, loading }) {
   const isUp = change_pct >= 0
@@ -68,6 +107,9 @@ export default function Dashboard() {
   const [trades, setTrades] = useState([])
   const [stats, setStats] = useState(null)
   const [loading, setLoading] = useState(true)
+  const [regime, setRegime] = useState(null)
+  const [regimeLoading, setRegimeLoading] = useState(true)
+  const [regimeError, setRegimeError] = useState(false)
 
   useEffect(() => {
     Promise.all([
@@ -82,6 +124,11 @@ export default function Dashboard() {
       setStats(st.data)
     }).catch(console.error)
       .finally(() => setLoading(false))
+
+    api.get('/market/regime')
+      .then(res => setRegime(res.data))
+      .catch(() => setRegimeError(true))
+      .finally(() => setRegimeLoading(false))
   }, [])
 
   const portfolioValue = trades.reduce((acc, t) => acc + t.entry_price * t.shares, 0)
@@ -89,6 +136,9 @@ export default function Dashboard() {
 
   return (
     <div className="space-y-6 animate-fade-in">
+      {/* Market Regime Banner */}
+      <RegimeBanner regime={regime} loading={regimeLoading} error={regimeError} />
+
       {/* Market Indices Bar */}
       <div className="flex gap-3 flex-wrap">
         {loading
